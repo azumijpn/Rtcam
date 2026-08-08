@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mapa de Câmeras RTSP</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: #1a1a1a;
+        }
+
+        #map {
+            height: 100vh;
+            width: 100vw;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 1;
+        }
+
+        .camera-popup {
+            position: fixed;
+            bottom: 30px;
+            right: 30px;
+            width: 500px;
+            background: #2c2c2c;
+            border-radius: 15px;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+            z-index: 2;
+            display: none;
+            overflow: hidden;
+            border: 2px solid #4a4a4a;
+            animation: slideIn 0.3s ease;
+        }
+
+        @keyframes slideIn {
+            from {
+                transform: translateY(20px);
+                opacity: 0;
+            }
+            to {
+                transform: translateY(0);
+                opacity: 1;
+            }
+        }
+
+        .camera-popup.active {
+            display: block;
+        }
+
+        .camera-header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            padding: 15px 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            color: white;
+        }
+
+        .camera-header h3 {
+            margin: 0;
+            font-size: 16px;
+            font-weight: 600;
+        }
+
+        .close-btn {
+            background: none;
+            border: none;
+            color: white;
+            font-size: 24px;
+            cursor: pointer;
+            padding: 0;
+            line-height: 1;
+            transition: transform 0.2s;
+        }
+
+        .close-btn:hover {
+            transform: scale(1.2);
+        }
+
+        .video-container {
+            width: 100%;
+            height: 350px;
+            background: #000;
+            position: relative;
+        }
+
+        .video-placeholder {
+            width: 100%;
+            height: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #888;
+            font-size: 14px;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .video-placeholder i {
+            font-size: 48px;
+            opacity: 0.5;
+        }
+
+        .camera-controls {
+            padding: 15px 20px;
+            background: #363636;
+            display: flex;
+            gap: 10px;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .btn {
+            padding: 8px 16px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 14px;
+            transition: all 0.2s;
+            font-weight: 500;
+        }
+
+        .btn-connect {
+            background: #4CAF50;
+            color: white;
+        }
+
+        .btn-connect:hover {
+            background: #45a049;
+        }
+
+        .btn-disconnect {
+            background: #f44336;
+            color: white;
+        }
+
+        .btn-disconnect:hover {
+            background: #da190b;
+        }
+
+        .btn-fullscreen {
+            background: #2196F3;
+            color: white;
+        }
+
+        .btn-fullscreen:hover {
+            background: #1976D2;
+        }
+
+        .status-indicator {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            color: #aaa;
+            font-size: 13px;
+        }
+
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #ff4444;
+            animation: pulse 2s infinite;
+        }
+
+        .status-dot.connected {
+            background: #4CAF50;
+        }
+
+        @keyframes pulse {
+            0% { opacity: 1; }
+            50% { opacity: 0.5; }
+            100% { opacity: 1; }
+        }
+
+        .legend {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            background: rgba(44, 44, 44, 0.9);
+            padding: 15px;
+            border-radius: 10px;
+            z-index: 2;
+            color: white;
+            font-size: 13px;
+            backdrop-filter: blur(10px);
+        }
+
+        .legend-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin: 5px 0;
+        }
+
+        .legend-dot {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+        }
+
+        .info-panel {
+            position: fixed;
+            top: 20px;
+            left: 20px;
+            background: rgba(44, 44, 44, 0.9);
+            padding: 15px;
+            border-radius: 10px;
+            z-index: 2;
+            color: white;
+            backdrop-filter: blur(10px);
+            max-width: 250px;
+        }
+
+        .info-panel h2 {
+            margin: 0 0 10px 0;
+            font-size: 18px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        @media (max-width: 768px) {
+            .camera-popup {
+                width: 90vw;
+                bottom: 20px;
+                right: 20px;
+            }
+            
+            .video-container {
+                height: 250px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div id="map"></div>
+
+    <div class="info-panel">
+        <h2>🎥 Câmeras RTSP</h2>
+        <p style="font-size: 12px; color: #aaa;">Passe o mouse sobre os marcadores para visualizar as câmeras ao vivo</p>
+    </div>
+
+    <div class="legend">
+        <div class="legend-item">
+            <div class="legend-dot" style="background: #ff4444;"></div>
+            <span>Câmera Interna</span>
+        </div>
+        <div class="legend-item">
+            <div class="legend-dot" style="background: #4CAF50;"></div>
+            <span>Câmera Externa</span>
+        </div>
+        <div class="legend-item">
+            <div class="legend-dot" style="background: #2196F3;"></div>
+            <span>Câmera PTZ</span>
+        </div>
+    </div>
+
+    <div class="camera-popup" id="cameraPopup">
+        <div class="camera-header">
+            <h3 id="cameraTitle">Câmera</h3>
+            <button class="close-btn" onclick="closeCamera()">×</button>
+        </div>
+        <div class="video-container" id="videoContainer">
+            <div class="video-placeholder" id="videoPlaceholder">
+                <span style="font-size: 48px;">📹</span>
+                <span>Clique em "Conectar" para iniciar o stream</span>
+            </div>
+        </div>
+        <div class="camera-controls">
+            <div class="status-indicator">
+                <div class="status-dot" id="statusDot"></div>
+                <span id="statusText">Desconectado</span>
+            </div>
+            <div>
+                <button class="btn btn-connect" onclick="connectStream()">Conectar</button>
+                <button class="btn btn-disconnect" onclick="disconnectStream()">Desconectar</button>
+                <button class="btn btn-fullscreen" onclick="toggleFullscreen()">⛶</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jsmpeg@1.0.0/jsmpeg.min.js"></script>
+    
+    <script>
+        // Inicializar o mapa
+        const map = L.map('map').setView([-23.5505, -46.6333], 13);
+        
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '© OpenStreetMap contributors',
+            maxZoom: 19
+        }).addTo(map);
+
+        // Dados das câmeras (simulados)
+        const cameras = [
+            {
+                id: 1,
+                name: 'Câmera Entrada Principal',
+                lat: -23.5505,
+                lng: -46.6333,
+                type: 'external',
+                rtspUrl: 'rtsp://usuario:senha@192.168.1.100:554/stream1',
+                wsUrl: 'ws://localhost:9999/camera1' // WebSocket para stream convertido
+            },
+            {
+                id: 2,
+                name: 'Câmera Estacionamento',
+                lat: -23.5510,
+                lng: -46.6340,
+                type: 'external',
+                rtspUrl: 'rtsp://usuario:senha@192.168.1.101:554/stream2',
+                wsUrl: 'ws://localhost:9999/camera2'
+            },
+            {
+                id: 3,
+                name: 'Câmera Recepção',
+                lat: -23.5498,
+                lng: -46.6328,
+                type: 'internal',
+                rtspUrl: 'rtsp://usuario:senha@192.168.1.102:554/stream3',
+                wsUrl: 'ws://localhost:9999/camera3'
+            },
+            {
+                id: 4,
+                name: 'Câmera Galpão',
+                lat: -23.5515,
+                lng: -46.6315,
+                type: 'ptz',
+                rtspUrl: 'rtsp://usuario:senha@192.168.1.103:554/stream4',
+                wsUrl: 'ws://localhost:9999/camera4'
+            },
+            {
+                id: 5,
+                name: 'Câmera Fundos',
+                lat: -23.5490,
+                lng: -46.6345,
+                type: 'external',
+                rtspUrl: 'rtsp://usuario:senha@192.168.1.104:554/stream5',
+                wsUrl: 'ws://localhost:9999/camera5'
+            }
+        ];
+
+        // Variáveis globais
+        let currentCamera = null;
+        let player = null;
+        let canvas = null;
+
+        // Criar ícones personalizados
+        const icons = {
+            internal: L.divIcon({
+                className: 'custom-icon',
+                html: '<div style="background: #ff4444; width: 30px; height: 30px; border-radius: 50%; border: 3px solid white; box-shadow: 0 2px 10px rgba(0,0,0,0.3); display: flex; align-items: center; justify-content: center; color: white; font-size: 14px;">🏠</div>',
+                iconSize: [30, 30],
+                iconAnchor: [15, 15]
+            }),
+            external: L.divIcon({
+                className: 'custom-icon',
+                html: '<div style="background: #4CAF50; width: 30px; height: 30px; border-radius: 50%; border: 3px solid white; box-shadow: 0 2px 10px rgba(0,0,0,0.3); display: flex; align-items: center; justify-content: center; color: white; font-size: 14px;">🌳</div>',
+                iconSize: [30, 30],
+                iconAnchor: [15, 15]
+            }),
+            ptz: L.divIcon({
+                className: 'custom-icon',
+                html: '<div style="background: #2196F3; width: 30px; height: 30px; border-radius: 50%; border: 3px solid white; box-shadow: 0 2px 10px rgba(0,0,0,0.3); display: flex; align-items: center; justify-content: center; color: white; font-size: 14px;">🔄</div>',
+                iconSize: [30, 30],
+                iconAnchor: [15, 15]
+            })
+        };
+
+        // Adicionar marcadores no mapa
+        cameras.forEach(camera => {
+            const marker = L.marker([camera.lat, camera.lng], {
+                icon: icons[camera.type]
+            }).addTo(map);
+
+            marker.bindTooltip(camera.name, {
+                permanent: false,
+                direction: 'top',
+                offset: [0, -15]
+            });
+
+            marker.on('mouseover', function() {
+                openCamera(camera);
+            });
+
+            marker.on('click', function() {
+                openCamera(camera);
+            });
+        });
+
+        // Abrir câmera
+        function openCamera(camera) {
+            currentCamera = camera;
+            document.getElementById('cameraTitle').textContent = camera.name;
+            document.getElementById('cameraPopup').classList.add('active');
+            
+            // Resetar player
+            disconnectStream();
+        }
+
+        // Fechar câmera
+        function closeCamera() {
+            disconnectStream();
+            document.getElementById('cameraPopup').classList.remove('active');
+            currentCamera = null;
+        }
+
+        // Conectar ao stream
+        function connectStream() {
+            if (!currentCamera) return;
+
+            // Limpar container
+            const container = document.getElementById('videoContainer');
+            container.innerHTML = '';
+            
+            // Criar canvas para o player
+            canvas = document.createElement('canvas');
+            canvas.id = 'videoCanvas';
+            canvas.style.width = '100%';
+            canvas.style.height = '100%';
+            container.appendChild(canvas);
+
+            // Atualizar status
+            updateStatus('connecting', 'Conectando...');
+
+            try {
+                // Usando JSMpeg para decodificar stream MPEG1 via WebSocket
+                // Requer um servidor que converta RTSP para MPEG1-TS via WebSocket
+                // Exemplo: ffmpeg -i rtsp://... -f mpegts -codec:v mpeg1video -b:v 1000k -r 30 ws://localhost:9999/camera1
+                
+                player = new JSMpeg.Player(currentCamera.wsUrl, {
+                    canvas: canvas,
+                    autoplay: true,
+                    audio: false,
+                    loop: false
+                });
+
+                player.on('playing', () => {
+                    updateStatus('connected', 'Conectado');
+                });
+
+                player.on('error', (error) => {
+                    console.error('Erro no stream:', error);
+                    updateStatus('error', 'Erro na conexão');
+                    showPlaceholder();
+                });
+
+                player.on(' stalled', () => {
+                    updateStatus('connecting', 'Reconectando...');
+                });
+
+            } catch (error) {
+                console.error('Erro ao conectar:', error);
+                updateStatus('error', 'Erro ao conectar');
+                showPlaceholder();
+            }
+        }
+
+        // Desconectar stream
+        function disconnectStream() {
+            if (player) {
+                player.destroy();
+                player = null;
+            }
+            
+            updateStatus('disconnected', 'Desconectado');
+            showPlaceholder();
+        }
+
+        // Mostrar placeholder
+        function showPlaceholder() {
+            const container = document.getElementById('videoContainer');
+            container.innerHTML = `
+                <div class="video-placeholder">
+                    <span style="font-size: 48px;">📹</span>
+                    <span>Stream não disponível</span>
+                    <span style="font-size: 12px; color: #666;">Configure o servidor de streaming</span>
+                </div>
+            `;
+            canvas = null;
+        }
+
+        // Atualizar status
+        function updateStatus(status, text) {
+            const dot = document.getElementById('statusDot');
+            const statusText = document.getElementById('statusText');
+            
+            dot.className = 'status-dot';
+            if (status === 'connected') {
+                dot.classList.add('connected');
+            }
+            
+            statusText.textContent = text;
+        }
+
+        // Toggle fullscreen
+        function toggleFullscreen() {
+            const videoContainer = document.getElementById('videoContainer');
+            
+            if (!document.fullscreenElement) {
+                videoContainer.requestFullscreen().catch(err => {
+                    console.error('Erro ao entrar em fullscreen:', err);
+                });
+            } else {
+                document.exitFullscreen();
+            }
+        }
+
+        // Fechar popup com tecla ESC
+        document.addEventListener('keydown', function(e) {
+            if (e.key === 'Escape') {
+                closeCamera();
+            }
+        });
+
+        // Demo: Simular conexão para teste visual
+        // Comente esta parte em produção
+        console.log('Para testar com streams reais:');
+        console.log('1. Configure um servidor WebSocket que converta RTSP para MPEG1-TS');
+        console.log('2. Use ffmpeg: ffmpeg -i RTSP_URL -f mpegts -codec:v mpeg1video -b:v 1000k -r 30 ws://localhost:9999/camera1');
+        console.log('3. Atualize as URLs wsUrl no array cameras');
+        console.log('Câmeras carregadas:', cameras.length);
+    </script>
+
+    <script>
+        // Script adicional para demonstração visual
+        // Simula um stream de vídeo placeholder
+        function createDemoStream() {
+            if (!currentCamera) return;
+            
+            const container = document.getElementById('videoContainer');
+            const canvas = document.createElement('canvas');
+            canvas.width = 640;
+            canvas.height = 480;
+            canvas.style.width = '100%';
+            canvas.style.height = '100%';
+            container.innerHTML = '';
+            container.appendChild(canvas);
+            
+            const ctx = canvas.getContext('2d');
+            let frame = 0;
+            
+            function drawFrame() {
+                // Fundo com gradiente
+                const gradient = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+                gradient.addColorStop(0, '#1a1a2e');
+                gradient.addColorStop(1, '#16213e');
+                ctx.fillStyle = gradient;
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                
+                // Grade de segurança
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+                ctx.lineWidth = 1;
+                
+                // Linhas da grade
+                for (let i = 0; i < canvas.width; i += 40) {
+                    ctx.beginPath();
+                    ctx.moveTo(i, 0);
+                    ctx.lineTo(i, canvas.height);
+                    ctx.stroke();
+                }
+                
+                for (let i = 0; i < canvas.height; i += 40) {
+                    ctx.beginPath();
+                    ctx.moveTo(0, i);
+                    ctx.lineTo(canvas.width, i);
+                    ctx.stroke();
+                }
+                
+                // Texto central
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
+                ctx.font = '24px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText(currentCamera.name, canvas.width / 2, canvas.height / 2);
+                
+                // Timestamp
+                const now = new Date();
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+                ctx.font = '16px Arial';
+                ctx.textAlign = 'left';
+                ctx.fillText(now.toLocaleString(), 20, canvas.height - 20);
+                
+                // Indicador de movimento
+                const time = Date.now() / 1000;
+                ctx.fillStyle = 'rgba(76, 175, 80, 0.5)';
+                for (let i = 0; i < 5; i++) {
+                    const x = 100 + Math.sin(time + i) * 50;
+                    const y = 200 + Math.cos(time + i) * 50;
+                    ctx.beginPath();
+                    ctx.arc(x, y, 5, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                
+                frame++;
+                if (currentCamera && document.getElementById('cameraPopup').classList.contains('active')) {
+                    requestAnimationFrame(drawFrame);
+                }
+            }
+            
+            updateStatus('connected', 'Demo');
+            drawFrame();
+        }
+
+        // Sobrescrever connectStream para demo
+        const originalConnect = connectStream;
+        connectStream = function() {
+            // Tentar conexão real primeiro
+            try {
+                originalConnect();
